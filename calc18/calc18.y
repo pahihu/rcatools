@@ -11,6 +11,15 @@ int yylex(void);
 
 void yyerror(char*);
 
+static NODE *require_lvalue(NODE *p) {
+   if (p->t != ID && !(p->t == OPR &&
+       (p->x == UNARY + '*' || p->x == '[')))
+      yyerror("modifiable lvalue required");
+   return p;
+}
+
+static void emit_definitions(NODE *p);
+
 /*
  * History
  * =======
@@ -57,7 +66,6 @@ void yyerror(char*);
 %nonassoc IFX
 %nonassoc ELSE
 
-%nonassoc LVALUE
 %right '=' AOR AAND AEQ ANE ALT ALE AGT AGE ASHL ASHR AADD ASUB AMOD AMUL ADIV
 %left '?' ':'
 %left LOR
@@ -69,26 +77,24 @@ void yyerror(char*);
 %left SHR SHL
 %left '+' '-'
 %left '*' '/' '%'
-%right UNOP
-%left GRP
 
-%type <ptr> stmt compound_stmt stmt_list expr expr_list id id_list simplestmt lvalue base extdef
+%type <ptr> stmt compound_stmt stmt_list expr expr_list id id_list simplestmt unary postfix primary extdef definition
 
 %%
 
 program:
-          definition            { exit(Err); }
+          definition            { emit_definitions($1); exit(Err); }
         ;
 
 definition:
-          definition extdef     { ex($2); freenod($2); }
-        | /* NULL */
+          definition extdef     { $$ = opr(INT, $1, $2); }
+        | /* NULL */            { $$ = NULL; }
         ;
 
 
 extdef:
-          VAR id_list ';'          { $$ = opr(VARDEF, id($1), opr(INT,con(2),$2)); }
-        | VAR '[' CONST ']' id_list ';' { $$ = opr(VECDEF, id($1), opr(INT,con(2*$3),$5)); }
+          VAR id_list ';'          { markdata($1); $$ = opr(VARDEF, id($1), opr(INT,con(2),$2)); }
+        | VAR '[' CONST ']' id_list ';' { markdata($1); $$ = opr(VECDEF, id($1), opr(INT,con(2*$3),$5)); }
         | VAR '(' id_list ')' stmt { $$ = opr(FUNDEF, id($1), opr(INT, $3, $5)); }
         ;
 
@@ -128,10 +134,8 @@ stmt:
                                 { $$ = opr3(IF, $3, $5, NULL); }
         | IF '(' expr ')' stmt ELSE stmt
                                 { $$ = opr3(IF, $3, $5, $7); }
-        | VAR ':' stmt          { defcls($1,C_LABEL,0); $$ = opr(':', id($1), $3); }
-        | GOTO VAR ';'          { defcls($2,C_LABEL,0);
-                                  $$ = opr(GOTO, id($2), NULL);
-                                }
+        | VAR ':' stmt          { $$ = opr(':', id($1), $3); }
+        | GOTO VAR ';'          { $$ = opr(GOTO, id($2), NULL); }
         | RETURN ';'            { $$ = opr(RETURN, NULL, NULL); }
         | RETURN '(' expr ')' ';' { $$ = opr(RETURN, $3, NULL); }
         | error ';'             { $$ = NULL; }
@@ -154,36 +158,23 @@ expr_list:
         ;
 
 expr:
-          '(' expr ')'          { $$ = $2; }
-        | lvalue %prec LVALUE   { $$ = $1; }
-        | CONST                 { $$ = con($1); }
-        | STRING                { $$ = str($1); }
-        | lvalue '=' expr       { $$ = opr('=', $1, $3); }
-        | lvalue AOR expr       { $$ = opr(AOR, $1, $3); }
-        | lvalue AAND expr      { $$ = opr(AAND, $1, $3); }
-        | lvalue AEQ expr       { $$ = opr(AEQ, $1, $3); }
-        | lvalue ANE expr       { $$ = opr(ANE, $1, $3); }
-        | lvalue ALT expr       { $$ = opr(ALT, $1, $3); }
-        | lvalue ALE expr       { $$ = opr(ALE, $1, $3); }
-        | lvalue AGT expr       { $$ = opr(AGT, $1, $3); }
-        | lvalue AGE expr       { $$ = opr(AGE, $1, $3); }
-        | lvalue ASHL expr      { $$ = opr(ASHL, $1, $3); }
-        | lvalue ASHR expr      { $$ = opr(ASHR, $1, $3); }
-        | lvalue AADD expr      { $$ = opr(AADD, $1, $3); }
-        | lvalue ASUB expr      { $$ = opr(ASUB, $1, $3); }
-        | lvalue AMOD expr      { $$ = opr(AMOD, $1, $3); }
-        | lvalue AMUL expr      { $$ = opr(AMUL, $1, $3); }
-        | lvalue ADIV expr      { $$ = opr(ADIV, $1, $3); }
-        | INC lvalue %prec UNOP { $$ = opr(PREINC, $2, NULL); }
-        | DEC lvalue %prec UNOP { $$ = opr(PREDEC, $2, NULL); }
-        | lvalue INC %prec GRP  { $$ = opr(POSTINC, $1, NULL); }
-        | lvalue DEC %prec GRP  { $$ = opr(POSTDEC, $1, NULL); }
-        | VAR '(' expr_list ')' %prec GRP { $$ = opr(FUNCALL, id($1), $3); }
-        | '(' expr ')' '(' expr_list ')' %prec GRP { $$ = opr(FUNCALL, opr(INT,$2,NULL), $5); }
-        | '-' expr %prec UNOP   { $$ = CONFOLD1(UNARY + '-',-,$2); }
-        | '!' expr %prec UNOP   { $$ = LOGFOLD1('!',!,$2); }
-        | '~' expr %prec UNOP   { $$ = CONFOLD1('~',~,$2); }
-        | '&' lvalue %prec UNOP { $$ = opr(UNARY + '&', $2, NULL); }
+          unary                 { $$ = $1; }
+        | expr '=' expr       { $$ = opr('=', require_lvalue($1), $3); }
+        | expr AOR expr       { $$ = opr(AOR, require_lvalue($1), $3); }
+        | expr AAND expr       { $$ = opr(AAND, require_lvalue($1), $3); }
+        | expr AEQ expr       { $$ = opr(AEQ, require_lvalue($1), $3); }
+        | expr ANE expr       { $$ = opr(ANE, require_lvalue($1), $3); }
+        | expr ALT expr       { $$ = opr(ALT, require_lvalue($1), $3); }
+        | expr ALE expr       { $$ = opr(ALE, require_lvalue($1), $3); }
+        | expr AGT expr       { $$ = opr(AGT, require_lvalue($1), $3); }
+        | expr AGE expr       { $$ = opr(AGE, require_lvalue($1), $3); }
+        | expr ASHL expr       { $$ = opr(ASHL, require_lvalue($1), $3); }
+        | expr ASHR expr       { $$ = opr(ASHR, require_lvalue($1), $3); }
+        | expr AADD expr       { $$ = opr(AADD, require_lvalue($1), $3); }
+        | expr ASUB expr       { $$ = opr(ASUB, require_lvalue($1), $3); }
+        | expr AMOD expr       { $$ = opr(AMOD, require_lvalue($1), $3); }
+        | expr AMUL expr       { $$ = opr(AMUL, require_lvalue($1), $3); }
+        | expr ADIV expr       { $$ = opr(ADIV, require_lvalue($1), $3); }
         | expr '+' expr         { $$ = CONFOLD2('+',$1,+,$3); }
         | expr '-' expr         { $$ = CONFOLD2('-',$1,-,$3); }
         | expr '*' expr         { $$ = CONFOLD2('*',$1,*,$3); }
@@ -206,18 +197,66 @@ expr:
                                 { $$ = opr('?', $1, opr(INT, $3, $5)); }
         ;
 
-lvalue:
-          VAR                   { $$ = id($1); }
-        | '*' expr %prec UNOP   { $$ = opr(UNARY + '*', $2, NULL); }
-        | base '[' expr ']'     { $$ = opr('[', $1, $3); }
+/* The postfix operators bind tighter than any prefix operator.  Keep
+ * lvalue validation separate from precedence: a grouped lvalue is still
+ * an lvalue, but an increment or arithmetic result is not. */
+unary:
+          postfix               { $$ = $1; }
+        | INC unary             { $$ = opr(PREINC, require_lvalue($2), NULL); }
+        | DEC unary             { $$ = opr(PREDEC, require_lvalue($2), NULL); }
+        | '*' unary             { $$ = opr(UNARY + '*', $2, NULL); }
+        | '&' unary             { $$ = opr(UNARY + '&', require_lvalue($2), NULL); }
+        | '-' unary             { $$ = CONFOLD1(UNARY + '-',-,$2); }
+        | '!' unary             { $$ = LOGFOLD1('!',!,$2); }
+        | '~' unary             { $$ = CONFOLD1('~',~,$2); }
         ;
 
-base:     VAR                   { $$ = id($1); }
+postfix:
+          primary               { $$ = $1; }
+        | postfix '[' expr ']'  { $$ = opr('[', $1, $3); }
+        | postfix '(' expr_list ')' {
+             NODE *callee = $1;
+             if (callee->t != ID || (callee->attr & A_PAREN))
+                callee = opr(INT, callee, NULL);
+             $$ = opr(FUNCALL, callee, $3);
+          }
+        | postfix INC           { $$ = opr(POSTINC, require_lvalue($1), NULL); }
+        | postfix DEC           { $$ = opr(POSTDEC, require_lvalue($1), NULL); }
+        ;
+
+primary:
+          VAR                   { $$ = id($1); }
         | CONST                 { $$ = con($1); }
-        | '(' expr ')'          { $$ = $2; }
+        | STRING                { $$ = str($1); }
+        | '(' expr ')'          { $$ = $2; $$->attr |= A_PAREN; }
         ;
 
 %%
+/* Collect external data names before emitting function bodies so forward
+ * references to pointer variables can be distinguished from direct calls. */
+static void prepare_labels(NODE *p) {
+   if (!p || (p->t != OPR && p->t != INT))
+      return;
+   if (p->t == OPR && (p->x == ':' || p->x == GOTO))
+      defcls(p->a[0]->x, C_LABEL, 0);
+   prepare_labels(p->a[0]);
+   prepare_labels(p->a[1]);
+}
+
+static void emit_definitions(NODE *p) {
+   if (!p)
+      return;
+   emit_definitions(p->a[0]);
+   if (!Err) {
+      NODE *def = p->a[1];
+      if (def->x == FUNDEF)
+         prepare_labels(def->a[1]->a[1]);
+      ex(def);
+   }
+   freenod(p->a[1]);
+   free(p);
+}
+
 NODE *nod(int typ, int x, char *s, NODE *a0,NODE *a1) {
    NODE *ret;
 

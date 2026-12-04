@@ -957,11 +957,13 @@ Z gstvar(NODE *p) {
 
 Z gpreinc(NODE *p) {
    if (opt == OSPACE) { // XXX
-      load(p);
+      glvalu(p);
+      gldvar(p);
       H(" DB A.0(TPRI)\n");
       return;
    }
-   load(p);
+   glvalu(p);
+   gldvar(p);
    WINC(AC);
    WDEC(MA);
    gstvar(p);
@@ -969,11 +971,13 @@ Z gpreinc(NODE *p) {
 
 Z gpredec(NODE *p) {
    if (opt == OSPACE) { // XXX
-      load(p);
+      glvalu(p);
+      gldvar(p);
       H(" DB A.0(TPRD)\n");
       return;
    }
-   load(p);
+   glvalu(p);
+   gldvar(p);
    WDEC(AC);
    WDEC(MA);
    gstvar(p);
@@ -1091,7 +1095,7 @@ static int idlist(int t,NODE *p, int offs) {
       assert(isvar(q) || isimm(q) || isstr(q));
       newoffs += 2;
       if (isvar(q))
-         H(" DW A(L%s)\n",getsym(n));
+         H(" DB A.0(L%s SHR 1),A.1(L%s SHR 1)\n",getsym(n),getsym(n));
       else if (isimm(q))
          H(" DW #%02X%02X\n",LO(n),HI(n));
       else if (isstr(q)) {
@@ -1744,7 +1748,9 @@ int ex(NODE *p) {
          exprlist(p, 0, argcnt);
          break;
       case FUNCALL:
-         if (isvar(p->a[0])) {
+         if (isvar(p->a[0]) && !isdata(p->a[0]->x) &&
+             (getcls(p->a[0]->x) == C_UNDEF ||
+              getcls(p->a[0]->x) == C_EXTRN)) {
             sym = getsym(p->a[0]->x);
             if (!gintrinsic(sym,p)) {
                if (C_UNDEF == getcls(p->a[0]->x)) // see bref 6.1
@@ -1761,11 +1767,16 @@ int ex(NODE *p) {
             else
                argcnt = -1;
          }
-         else { // NB. paren expr!
+         else {
             q = p->a[0];
-            assert(OPR == q->t && INT == q->x);
+            if (!isvar(q)) {
+               assert(OPR == q->t && INT == q->x);
+               q = q->a[0];
+            }
+            if (isvar(q) && isdata(q->x) && C_UNDEF == getcls(q->x))
+               defcls(q->x,C_EXTRN,0);
             argcnt = ex(p->a[1]); // push args
-            load(q->a[0]);
+            load(q);
             H(" ..CALL expr\n");
             if (opt == OSPACE)
                H(" DB A.0(TNCALL)\n");

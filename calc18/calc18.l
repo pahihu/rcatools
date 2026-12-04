@@ -12,6 +12,7 @@ struct {
    int cls;     // storage cls
    int offs;    // addr/offset
    int cnt;     // access count
+   int data;    // external data definition, independent of local scope
 } syms[MAXSYM];
 
 int findsym(char*);
@@ -213,7 +214,8 @@ void defcls(int n, int cls, int offs) {
       syms[n].cls = cls;
       syms[n].offs = offs;
       return;
-   } else if (C_LABEL == syms[n].cls)
+   } else if (C_LABEL == syms[n].cls ||
+              (cls == C_EXTRN && syms[n].cls == C_EXTRN))
       return;
    redeferr(n);
 }
@@ -230,6 +232,9 @@ int getoffs(int n) {
 void setoffs(int n, int offs) {
    syms[n].offs = offs;
 }
+
+void markdata(int n) { syms[n].data = 1; }
+int isdata(int n) { return syms[n].data; }
 
 int getcls(int n) {
    return syms[n].cls;

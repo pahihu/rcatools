@@ -6,10 +6,23 @@ This implementation has the following limitations:
 - for << and >> the shift count is mod 256
 - the switch stmt is numeric, ie. it uses a jump table, the cases
   are restricted to mod 256
-- function pointers should use parens: (lvalu)(arg1,...)
-- pointer lvalues should use parens: *(lvalu) = rvalu
 - external vector declarations cannot omit the vector size, use v[0]
 
+
+Expressions:
+- Calls accept arbitrary postfix expressions, e.g. fp(x), table[i](x),
+  and factory()(x). Local variables, parameters and data defined in this
+  translation unit are called indirectly. Unclassified external names
+  still denote direct functions (including runtime routines); for a pointer
+  defined in a separately compiled file, use (fp)(x) with extrn fp.
+- Pointer lvalues do not need parentheses: *p = x, *p++ = x, ++*p.
+  Postfix ++/-- bind more tightly than prefix operators: *p++ is *(p++),
+  whereas (*p)++ increments the pointee. Both return the old value for
+  postfix and the new value for prefix.
+- Addresses, including symbolic static initializers, are 16-bit word
+  addresses. Use &function to assign a function address at runtime.
+
+Run make test for compiler expression regressions in both optimization modes.
 
 Changes:
 - *e is ASCII DC3

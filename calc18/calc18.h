@@ -18,6 +18,7 @@ typedef struct _NODE {
 } NODE;
 
 #define A_SIMCMP        1
+#define A_PAREN         2
 
 #define INT     -1
 
@@ -34,6 +35,8 @@ char *getsym(int n);
 int getoffs(int n);
 void setoffs(int n, int offs);
 int getcls(int n);
+void markdata(int n);
+int isdata(int n);
 void dropsyms(void);
 extern char *fn; // current fn
 extern int Err;
