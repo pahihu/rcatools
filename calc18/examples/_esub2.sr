@@ -1,0 +1,565 @@
+..
+..  PROLOG
+..
+DMA=#00
+INT=#01
+SP=#02
+PC=#03
+SCALL=#04
+SRET=#05
+ARGPTR=#06
+AC=#07
+RETVAL=#07
+AUX=#08
+SUB=#09
+MA=#0A
+MQ=#0A
+TMP=#0B
+REG2=#0D
+REG1=#0E
+FP=#0F
+SSEG=#7FFF
+..
+ ORG#0000
+
+ DIS,#33                        ..X=P=3
+ OUT 1,#01                      ..TWO-LEVEL I/O
+ LDI A.1(SSEG) ;PHI SP          ..SP=SSEG
+ LDI A.0(SSEG) ;PLO SP
+ SEX SP                         ..X=SP
+ LDI A.1(UMULT) ;PHI SUB        ..SUB.1=UMULT.1
+ LDI A.1(CALL) ;PHI SCALL       ..SCALL
+ LDI A.0(CALL) ;PLO SCALL
+ LDI A.1(RET) ;PHI SRET         ..SRET
+ LDI A.0(RET) ;PLO SRET
+ SEP SCALL,A(Lmain)             ..main()
+ SEP SCALL,A(Lexit)             ..exit()
+..
+..  STANDARD CALL ROUTINE
+..
+RCALL: SEP PC
+CALL:
+ GHI ARGPTR ;STXD        ..PUSH ARGPTR
+ GLO ARGPTR ;STXD
+ GHI PC ;PHI ARGPTR      ..ARGPTR=PC
+ GLO PC ;PLO ARGPTR
+ LDA ARGPTR ;PHI PC      ..PC=*ARGPTR
+ LDA ARGPTR ;PLO PC
+ BR RCALL                ..BRANCH TO ENTRY
+..
+..  STANDARD RETURN ROUTINE
+..
+RRET: SEP PC
+RET:
+ GHI ARGPTR ;PHI PC      ..PC=ARGPTR
+ GLO ARGPTR ;PLO PC
+ SEX SP                  ..X=SP
+ INC SP
+ LDXA ;PLO ARGPTR        ..POP ARGPTR
+ LDX  ;PHI ARGPTR
+ GHI RETVAL
+ BR RRET
+..
+..  UNSIGNED MULT AC BY AUX
+..
+UMULT:
+ IRX ;IRX                .. SP->AUX.1
+ LDI #00 ;PHI MQ ;PLO MQ .. MQ=0
+ GHI AC ;BZ UMULT8       .. AC.0==0? GOTO UMULT8
+ LDI #10 ;PLO TMP        .. TMP.0=#10
+M1:
+ GLO MQ ;SHL  ;PLO MQ    .. MQ = MQ << 1
+ GHI MQ ;SHLC ;PHI MQ
+ GLO AC ;SHL  ;PLO AC    .. IF MSB(AC) == 0 GOTO NOADD
+ GHI AC ;SHLC ;PHI AC
+ BNF NOADD
+ DEC SP                    .. --SP
+ GLO MQ       ;ADD ;PLO MQ .. MQ += *SP
+ GHI MQ ;IRX  ;ADC ;PHI MQ
+NOADD:
+ DEC TMP                 .. IF --TMP != 0 GOTO M1
+ GLO TMP ;BNZ M1
+ BR MACMQ
+UMULT8:
+ LDI #08 ;PLO TMP        .. TMP.0=#10
+M18:
+ GLO MQ ;SHL  ;PLO MQ    .. MQ = MQ << 1
+ GHI MQ ;SHLC ;PHI MQ
+ GLO AC ;SHL  ;PLO AC    .. IF MSB(AC.0) = 0 GOTO NOADD
+ BNF NOADD8
+ DEC SP                  .. --SP
+ GLO MQ       ;ADD ;PLO MQ .. MQ += *SP
+ GHI MQ ;IRX  ;ADC ;PHI MQ
+NOADD8:
+ DEC TMP                 .. IF --TMP != 0 GOTO M18
+ GLO TMP ;BNZ M18
+MACMQ:
+ GLO MQ ;PLO AC          .. AC = MQ
+ GHI MQ ;PHI AC
+ SEP PC
+ ..
+ ..  UNSIGNED DIVIDE AC BY AUX
+ ..
+ .. R - REMAINDER, Q - QUOTIENT, X - DIVIDEND, Y - DIVISOR
+ .. X - AC, Y - *SP, Y0 - AUX, R - MQ
+ .. USES ARGPTR
+ ..
+UDIV:
+
+ .. r = x; q = 0 (x dividend, y divisor)
+ .. X - AC, Y - *SP, Y0 - AUX, R - MQ, TMP -
+SDM:
+ GLO AC ;PLO MQ                 ..R=X
+ GHI AC ;PHI MQ
+ IRX ;LDXA ;PLO AUX             ..Y0=Y
+      LDX ;PHI AUX              .. SP->Y.1
+ DEC SP                         .. SP->Y.0
+ GLO AC      ;SM ;PLO TMP       ..IF X>=Y
+ GHI AC ;IRX ;SMB               .. SP->Y.1
+ BNF COMPQ0
+ PHI AC ;GLO TMP ;PLO AC        ..X=X-Y
+DBLD:                           ..WHILE
+ DEC SP                         .. SP->Y.0
+ GLO AC      ;SM ;PLO TMP       ..X>=Y
+ GHI AC ;IRX ;SMB               .. SP->Y.1
+ BNF COMPQ0
+ PHI AC ;GLO TMP ;PLO AC        ..X=X-Y
+ DEC SP                         .. SP->Y.0
+ LDX ;SHL  ;STR SP              ..Y=Y+Y
+ IRX ;LDX ;SHLC ;STR SP         .. SP->Y.1
+ BR DBLD
+COMPQ0:
+ .. Q IS AC
+ LDI #00 ;PLO AC ;PHI AC        ..Q = 0
+ DEC SP                         .. SP->Y.0
+COMPQ:
+ GLO MQ ;SM ;PLO TMP            ..IF (R >= Y)
+ GHI MQ ;IRX ;SMB               .. SP->Y.1
+ BNF CHK0
+ PHI MQ ;GLO TMP ;PLO MQ        ..R = R - Y
+ INC AC                         ..Q = Q + 1
+CHK0:
+ DEC SP                         .. SP->Y.0
+ GLO AUX ;XOR ;IRX ;LBNZ YNEY0  ..IF Y == Y0 BREAK, SP->Y.1
+ GHI AUX ;XOR ;LBZ SDMEND
+YNEY0:
+ GLO AC ;SHL ;PLO AC            ..Q = Q + Q
+ GHI AC ;SHLC ;PHI AC
+ LDX ;SHR ;STR SP               ..Y = HALF(Y)
+ DEC SP ;LDX ;SHRC ;STR SP      .. SP->Y.0
+ BR COMPQ
+SDMEND:
+ ...
+ SEP PC
+ ..
+ ..  SWITCH
+ ..  AC = VAL TO JUMP ON, SWTAB ADDR ON STACK
+ ..
+SWITCH:
+ ..  CALC OFFS, ADD TO SWTAB
+ GLO AC ;SHL ;ADD ;PLO MA
+ LDI #00 ;IRX ;ADC ;PHI MA
+ ..  GET ADDR
+ LDA MA ;PHI PC
+ LDN MA ;PLO PC
+ ..  JUMP
+ SEP PC
+ ..
+ ..  putc(c)
+ ..
+ ORG*+(* AND 1)
+Lputc:
+ GLO SP ;ADI #03 ;PLO MA        ..MA=ADDR(c)
+ GHI SP ;ADCI #00 ;PHI MA
+ LDN MA ;STR SP                 ..LOAD C.0
+ OUT 2  ;DEC SP                 ..EMIT
+ SEP SRET
+ ..
+ ..  getc()
+ ..
+ ORG*+(* AND 1)
+Lgetc:
+ INP 2  ;PLO AC                 ..AC.0=KEY
+ LDI #00 ;PHI AC
+ SEP SRET
+..
+..  PROGRAM
+..
+ ..FN putchar
+ ..ALIGN
+ ORG*+(* AND 1)
+Lputchar:
+ ..PUSH FP
+ GHI FP ;STXD
+ GLO FP ;STXD
+ ..MOV FP,SP
+ GLO SP ;PLO FP
+ GHI SP ;PHI FP
+ ..LDI MA,ADDR(c)
+ GLO FP ;ADI #05 ;PLO MA
+ GHI FP ;ADCI #00 ;PHI MA
+ LDA MA ;PLO AC
+ LDN MA ;PHI AC
+ ..SMI AC,AC,000A
+ GLO AC ;SMI #0A ;PLO AC
+ GHI AC ;SMBI #00 ;PHI AC
+ ..AC=0==AC? #FFFF : #0000
+ GLO AC ;LSNZ
+ GHI AC ;LSZ
+ LDI #FF
+ XRI #FF
+ ..0==AC?
+ LBZ L0000
+ ..PUSH ARG1
+ ..PUSH #000D
+ LDI #00 ;STXD
+ LDI #0D ;STXD
+ ..CALL putc
+ SEP SCALL,A(Lputc)
+ IRX ;IRX
+L0000: ..END
+ ..PUSH ARG1
+ ..LDI MA,ADDR(c)
+ GLO FP ;ADI #05 ;PLO MA
+ GHI FP ;ADCI #00 ;PHI MA
+ LDA MA ;PLO AUX
+ LDN MA ;STXD
+ GLO AUX ;STXD
+ ..CALL putc
+ SEP SCALL,A(Lputc)
+ IRX ;IRX
+Eputchar:
+ ..MOV SP,FP
+ GLO FP ;PLO SP
+ GHI FP ;PHI SP
+ ..POP FP
+ IRX ;LDXA ;PLO FP
+ LDX ;PHI FP
+ SEP SRET
+ ..FN main
+ ..ALIGN
+ ORG*+(* AND 1)
+Lmain:
+ ..PUSH FP
+ GHI FP ;STXD
+ GLO FP ;STXD
+ ..MOV FP,SP
+ GLO SP ;PLO FP
+ GHI SP ;PHI FP
+ ..#REG VARS 3
+ ..PUSH RC
+ GHI RC ;STXD
+ GLO RC ;STXD
+ ..PUSH RD
+ GHI RD ;STXD
+ GLO RD ;STXD
+ ..PUSH RE
+ GHI RE ;STXD
+ GLO RE ;STXD
+ ..AUTO OFFSET 1
+ ..SMI SP,SP,2
+ GLO SP ;SMI #02 ;PLO SP
+ GHI SP ;SMBI #00 ;PHI SP
+ ..ASSIGN
+ ..ASSIGN
+ ..LDI MA,ADDR(col)
+ GLO FP ;SMI #01 ;PLO MA
+ GHI FP ;SMBI #00 ;PHI MA
+ LDI #00 ;PLO AC ;STR MA ;INC MA
+          PHI AC ;STR MA
+ GLO AC ;PLO RE
+ GHI AC ;PHI RE
+L0001:
+ ..LDI MA,ADDR(n)
+ LDI A.0(Ln) ;PLO MA
+ LDI A.1(Ln) ;PHI MA
+ LDA MA ;PLO AC
+ LDN MA ;PHI AC
+ ..CMR RE,AC
+ GLO AC ;STR SP ;GLO RE ;SM
+ GHI AC ;STR SP ;GHI RE ;SMB
+ ..LT?
+ ..D=DF? #00 : #FF
+ LDI #FF ;ADCI #00
+ ..0==AC?
+ LBZ L0002
+ ..ASSIGN
+ ..LDI MA,ADDR(v)
+ LDI A.0(Lv) ;PLO MA
+ LDI A.1(Lv) ;PHI MA
+ ..ID[expr]
+ LDA MA ;PLO AUX
+ LDN MA ;STXD
+ GLO AUX ;STXD
+ ..MOV AC,RE
+ GLO RE ;PLO AC
+ GHI RE ;PHI AC
+ INC RE
+ GLO AC ;IRX ;ADD ;PLO MA
+ GHI AC ;IRX ;ADC ;PHI MA
+ ..SHL MA,MA
+ GLO MA ;SHL ;PLO MA
+ GHI MA ;SHLC ;PHI MA
+ LDI #01 ;PLO AC ;STR MA ;INC MA
+ LDI #00 ;PHI AC ;STR MA
+ LBR L0001
+L0002: ..END
+L0003:
+ ..expr<<imm1
+ ..LDI MA,ADDR(n)
+ LDI A.0(Ln) ;PLO MA
+ LDI A.1(Ln) ;PHI MA
+ LDA MA ;PLO AC
+ LDN MA ;PHI AC
+ ..SHL AC,AC
+ GLO AC ;SHL ;PLO AC
+ GHI AC ;SHLC ;PHI AC
+ ..PUSH AC
+ GHI AC ;STXD
+ GLO AC ;STXD
+ ..LDI MA,ADDR(col)
+ GLO FP ;SMI #01 ;PLO MA
+ GHI FP ;SMBI #00 ;PHI MA
+ LDA MA ;PLO AC
+ LDN MA ;PHI AC
+ ..CM AC,*SP++
+ GLO AC ;IRX ;SM
+ GHI AC ;IRX ;SMB
+ ..LT?
+ ..D=DF? #00 : #FF
+ LDI #FF ;ADCI #00
+ ..0==AC?
+ LBZ L0004
+ ..ASSIGN
+ ..LDI MA,ADDR(n)
+ LDI A.0(Ln) ;PLO MA
+ LDI A.1(Ln) ;PHI MA
+ LDA MA ;PLO AC
+ LDN MA ;PHI AC
+ INC AC
+ GLO AC ;PLO RC
+ GHI AC ;PHI RC
+ ..ASSIGN
+ ..ASSIGN
+ LDI #00 ;PLO RE ;PLO AC
+          PHI RE ;PHI AC
+ GLO AC ;PLO RD
+ GHI AC ;PHI RD
+L0005:
+ ..LDI MA,ADDR(n)
+ LDI A.0(Ln) ;PLO MA
+ LDI A.1(Ln) ;PHI MA
+ LDA MA ;PLO AC
+ LDN MA ;PHI AC
+ ..CMR RE,AC
+ GLO AC ;STR SP ;GLO RE ;SM
+ GHI AC ;STR SP ;GHI RE ;SMB
+ ..LT?
+ ..D=DF? #00 : #FF
+ LDI #FF ;ADCI #00
+ ..0==AC?
+ LBZ L0006
+ ..AREF
+ ..LDI MA,ADDR(v)
+ LDI A.0(Lv) ;PLO MA
+ LDI A.1(Lv) ;PHI MA
+ ..ID[reg1]
+ GLO RE ;STR SP ;LDA MA ;ADD ;PLO AUX
+ GHI RE ;STR SP ;LDN MA ;ADC ;PHI AUX
+ ..SHL MA,AUX
+ GLO AUX ;SHL ;PLO MA
+ GHI AUX ;SHLC ;PHI MA
+ LDA MA ;PLO AC
+ LDN MA ;PHI AC
+ ..IMUL #0A
+ ..SHL AUX,AC
+ GLO AC ;SHL ;PLO AUX
+ GHI AC ;SHLC ;PHI AUX
+ ..SHL AUX,AUX
+ GLO AUX ;SHL ;PLO AUX
+ GHI AUX ;SHLC ;PHI AUX
+ GLO AC ;STR SP ;GLO AUX ;ADD ;PLO AUX
+ GHI AC ;STR SP ;GHI AUX ;ADC ;PHI AUX
+ ..SHL AC,AUX
+ GLO AUX ;SHL ;PLO AC
+ GHI AUX ;SHLC ;PHI AC
+ ..IMUL END
+ ..AADD
+ GLO AC ;STR SP ; GLO RD ;ADD ;PLO AC ;PLO RD
+ GHI AC ;STR SP ; GHI RD ;ADC ;PHI AC ;PHI RD
+ ..ASSIGN
+ ..LDI MA,ADDR(a)
+ GHI RC ;STXD
+ GLO RC ;STXD
+ ..LDI MA,ADDR(c)
+ ..MOV AC,RD
+ GLO RD ;PLO AC
+ GHI RD ;PHI AC
+ ..CALL UDIV
+ LDI A.0(UDIV) ;PLO SUB
+ SEP SUB
+ ..MOV AC,MQ
+ GLO MQ ;PLO AC
+ GHI MQ ;PHI AC
+ ..PUSH AC
+ GHI AC ;STXD
+ GLO AC ;STXD
+ ..LDI MA,ADDR(v)
+ LDI A.0(Lv) ;PLO MA
+ LDI A.1(Lv) ;PHI MA
+ ..ID[expr]
+ LDA MA ;PLO AUX
+ LDN MA ;STXD
+ GLO AUX ;STXD
+ ..MOV AC,RE
+ GLO RE ;PLO AC
+ GHI RE ;PHI AC
+ INC RE
+ GLO AC ;IRX ;ADD ;PLO MA
+ GHI AC ;IRX ;ADC ;PHI MA
+ ..SHL MA,MA
+ GLO MA ;SHL ;PLO MA
+ GHI MA ;SHLC ;PHI MA
+ IRX ;LDXA ;PLO AC; STR MA; INC MA
+ LDX ;PHI AC ;STR MA
+ ..MOV AC,RC
+ GLO RC ;PLO AC
+ GHI RC ;PHI AC
+ DEC RC
+ ..PUSH AC
+ GHI AC ;STXD
+ GLO AC ;STXD
+ ..MOV AC,RD
+ GLO RD ;PLO AC
+ GHI RD ;PHI AC
+ ..CALL UDIV
+ LDI A.0(UDIV) ;PLO SUB
+ SEP SUB
+ GLO AC ;PLO RD
+ GHI AC ;PHI RD
+ LBR L0005
+L0006: ..END
+ ..PUSH ARG1
+ ..ADI AC,RD,0030
+ GLO RD ;ADI #30 ;PLO AC
+ GHI RD ;ADCI #00 ;PHI AC
+ ..PUSH AC
+ GHI AC ;STXD
+ GLO AC ;STXD
+ ..CALL putchar
+ SEP SCALL,A(Lputchar)
+ IRX ;IRX
+ ..LDI AC,0005
+ LDI #00 ;PHI AC
+ LDI #05 ;PLO AC
+ ..PUSH AC
+ GHI AC ;STXD
+ GLO AC ;STXD
+ ..LDI MA,ADDR(col)
+ GLO FP ;SMI #01 ;PLO MA
+ GHI FP ;SMBI #00 ;PHI MA
+ LDA MA ;PLO AC
+ LDN MA ;PHI AC
+ INC AC
+ DEC MA
+ ..STR MA,AC
+ GLO AC ;STR MA ;INC MA
+ GHI AC ;STR MA
+ ..CALL UDIV
+ LDI A.0(UDIV) ;PLO SUB
+ SEP SUB
+ ..MOV AC,MQ
+ GLO MQ ;PLO AC
+ GHI MQ ;PHI AC
+ ..AC=0==AC? #FFFF : #0000
+ GLO AC ;LSNZ
+ GHI AC ;LSZ
+ LDI #FF
+ XRI #FF
+ ..AC=(D,D)
+ PHI AC ;PLO AC
+ ..0==AC?
+ LBZ L0007
+ ..PUSH ARG1
+ ..LDI AC,0032
+ LDI #00 ;PHI AC
+ LDI #32 ;PLO AC
+ ..PUSH AC
+ GHI AC ;STXD
+ GLO AC ;STXD
+ ..LDI MA,ADDR(col)
+ GLO FP ;SMI #01 ;PLO MA
+ GHI FP ;SMBI #00 ;PHI MA
+ LDA MA ;PLO AC
+ LDN MA ;PHI AC
+ ..CALL UDIV
+ LDI A.0(UDIV) ;PLO SUB
+ SEP SUB
+ ..MOV AC,MQ
+ GLO MQ ;PLO AC
+ GHI MQ ;PHI AC
+ ..0==AC?
+ GLO AC ;STXD
+ IRX ;GHI AC ;OR
+ LBZ L0008
+ ..LDI AC,0020
+ LDI #00 ;PHI AC
+ LDI #20 ;PLO AC
+ LBR L0009
+L0008: ..ELSE ..LDI AC,000A
+ LDI #00 ;PHI AC
+ LDI #0A ;PLO AC
+L0009: ..END
+ ..PUSH AC
+ GHI AC ;STXD
+ GLO AC ;STXD
+ ..CALL putchar
+ SEP SCALL,A(Lputchar)
+ IRX ;IRX
+L0007: ..END
+ LBR L0003
+L0004: ..END
+ ..PUSH ARG1
+ ..PUSH #0A0A
+ LDI #0A ;STXD
+ LDI #0A ;STXD
+ ..CALL putchar
+ SEP SCALL,A(Lputchar)
+ IRX ;IRX
+Emain:
+ ..POP RE
+ IRX ;LDXA ;PLO RE
+ LDX ;PHI RE
+ ..POP RD
+ IRX ;LDXA ;PLO RD
+ LDX ;PHI RD
+ ..POP RC
+ IRX ;LDXA ;PLO RC
+ LDX ;PHI RC
+ ..MOV SP,FP
+ GLO FP ;PLO SP
+ GHI FP ;PHI SP
+ ..POP FP
+ IRX ;LDXA ;PLO FP
+ LDX ;PHI FP
+ SEP SRET
+ ..EXTRN v[]
+ ..ALIGN
+ ORG*+(* AND 1)
+Lv:
+ DB A.0((Lv+2) SHR 1),A.1((Lv+2) SHR 1)
+ ORG Lv+4002
+ ..EXTRN n
+ ..ALIGN
+ ORG*+(* AND 1)
+Ln:
+ DW #D007
+..
+..  EPILOG
+..
+ ORG*+(* AND 1)
+Lexit:
+ IDL     ..STOP
+DIE:
+ LBR DIE,#DEAD
+ END

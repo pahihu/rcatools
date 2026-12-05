@@ -1,0 +1,34 @@
+        u = x + y*z
+        =(u, +(x, *(y,z)))
+
+        LDW R1,y
+           LDI A.1(Ly) ;PHI MA
+           LDI A.0(Ly) ;PLO MA
+           LDA MA ;PLO R1
+           LDN MA ;PHI R1
+        LDW R2,z
+           LDI A.1(Lz) ;PLO MA
+           LDI A.0(Lz) ;PLO MA
+           LDA MA ;PLO R2
+           LDN MA ;PHI R2
+        MUL R1,R1,R2
+           GHI R2; STXD
+           GLO R2; STXD
+           SEP UMULT    ;AC = AC * *SP++
+           GLO AC ;PLO R1
+           GHI AC ;PHI R1
+        LDW R2,x
+           LDI A.1(Lx) ;PHI MA
+           LDI A.0(Lx) ;PLO MA
+           LDA MA ;PLO R2
+           LDN MA ;PHI R2
+        ADD R1,R1,R2
+           GHI R2 ;STXD
+           GLO R2 ;STR SP
+           GLO R1 ;ADD ;IRX ;PLO R1
+           GHI R1 ;ADC      ;PHI R1
+        STW u,R1
+           LDI A.1(Lu) ;PHI MA
+           LDI A.0(Lu) ;PLO MA
+           GLO R1 ;STR MA ;INC MA
+           GHI R1 ;STR MA
