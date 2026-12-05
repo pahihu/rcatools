@@ -218,3 +218,43 @@ flush() same as close(wr.unit)
 ioerrors(n)
    0 - terminate on error, 1 anything goes
 
+
+ZIP routines
+============
+
+- uses the same regs as -Ot
+- tokenized routines: runs in PC, virtual pointer is IP
+- uses std.calls
+- can call native routines or Z routines can be called from natives
+
+   DB A.0(TCALL),A(SUBR),LO(2*NARGS),HI(2*NARGS)   ..CALL NATIVE/Z ROUTINE
+
+ZSUBR:
+   SEP ZENT,LO(#FRAME),HI(#FRAME)
+   ...
+   DB A.0(TRET)
+
+SUBR:
+   ...
+   SEP SRET
+
+
+- PRI PRD tokens for ++x, --x, x++, x--
+- virtual REGs, REG as ptr
+   GLO rs1 ;IRX ;ADD ;PLO rd
+   GHI rs1 ;IRX ;ADC ;PHI rd
+   
+   LDI #XX ;PLO REG
+   LDA REG ;STR SP ;GLO AC ;ADD ;STR AC
+   LDN REG ;STR SP ;GHI AC ;ADC ;STR AC
+
+   LDI #XX ;PLO REG1
+   LDA REG1 ;STR SP ;LDA REG2 ;oplo ;STR REG3 ;INC REG3
+   LDN REG1 ;STR SP ;LDN REG2 ;ophi ;STR REG3
+
+   LDI #XX+1 ;PLO REG1
+   LDN REG1 ;STXD
+   DEC REG1
+   LDN REG1 ;STXD
+
+.. vim: set ts=3 sw=3 et:
