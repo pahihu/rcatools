@@ -3,7 +3,7 @@ all: a18/a18 sim18/sim18 disasm/d18 calc18/beb18
 a18/a18:
 	(cd a18; make)
 
-sim18/sim18: a18
+sim18/sim18: a18/a18
 	(cd sim18; make)
 
 disasm/d18:
