@@ -16,3 +16,4 @@ clean:
 	$(RM) lex.yy.c
 	$(RM) y.tab.c y.tab.h
 	$(RM) beb18
+	$(RM) -rf beb18.dSYM

@@ -1,15 +1,15 @@
-all: a18 sim18 d18 beb18
+all: a18/a18 sim18/sim18 disasm/d18 calc18/beb18
 
-a18:
+a18/a18:
 	(cd a18; make)
 
-sim18: a18
+sim18/sim18: a18/a18
 	(cd sim18; make)
 
-d18:
+disasm/d18:
 	(cd disasm; make)
 
-beb18:
+calc18/beb18:
 	(cd calc18; make)
 
 clean:
